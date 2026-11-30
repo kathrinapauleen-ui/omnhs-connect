@@ -1,0 +1,9 @@
+{
+  "name": "OMNHS Connect",
+  "short_name": "OMNHS Connect",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f4f0",
+  "theme_color": "#702126",
+  "description": "Occidental Mindoro National High School community portal"
+}
