@@ -1,0 +1,2 @@
+[functions.verify-staff-invite]
+verify_jwt = false

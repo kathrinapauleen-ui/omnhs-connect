@@ -289,9 +289,39 @@ input,select,textarea,button{touch-action:manipulation}
 const SUPABASE_URL='https://jnppthkdxuobmhbhdyfq.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY='sb_publishable_2YDrohOeA4SNtNTH-FfiaQ_-grxpR37';
 const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
-const K='omnhs_connect_demo';let db={reports:[],requests:[],lost:[],donations:[],resources:[],announcements:[]};let me={name:'Student',email:'student@omnhs.demo',role:'Student'};let selectedGrade='',selectedSubject='',selectedMaterial='All';
-function load(){try{db={...db,...JSON.parse(localStorage.getItem(K)||'{}')}}catch(e){}}
-function save(){try{localStorage.setItem(K,JSON.stringify(db))}catch(e){notify('Browser storage is full. Use smaller files for this demo.')}}
+const K='omnhs_connect_demo';
+let db={reports:[],requests:[],lost:[],donations:[],resources:[],announcements:[]};
+let me={name:'Student',email:'',role:'Student',id:null};
+let selectedGrade='',selectedSubject='',selectedMaterial='All';
+let dataLoading=false;
+function load(){/* Portal records are loaded from Supabase after authentication. */}
+function save(){/* Core portal records are persisted with explicit Supabase writes. */}
+async function loadRemoteData(){
+ if(!me.id)return;
+ dataLoading=true;
+ const specs=[
+  ['reports','campus_reports'],['requests','office_requests'],['lost','lost_found_posts'],
+  ['donations','donation_posts'],['resources','learning_resources'],['announcements','announcements']
+ ];
+ const results=await Promise.all(specs.map(async ([key,table])=>({key,table,...await sb.from(table).select('*').order('created_at',{ascending:false})})));
+ for(const r of results){
+  if(r.error){console.error('Supabase load failed for '+r.table,r.error);notify('Could not load '+r.table+'. Check the database migration and access policies.');continue;}
+  db[r.key]=(r.data||[]).map(row=>mapRemoteRow(r.key,row));
+ }
+ dataLoading=false;renderAll();
+}
+function mapRemoteRow(type,row){
+ const common={id:row.id,by:row.author_name||row.full_name||'OMNHS user',email:'',date:row.created_at?new Date(row.created_at).toLocaleDateString():'',media:[],comments:[],reactions:{},boost:0,status:row.status||'Pending'};
+ if(type==='reports')return {...common,category:row.category,title:row.title,location:row.location,urgency:row.urgency,desc:row.description,anonymous:row.is_anonymous,private:row.is_confidential,department:row.assigned_role?roleLabel(row.assigned_role):'General Services',reporter_id:row.reporter_id};
+ if(type==='requests')return {...common,office:roleLabel(row.office),type:row.request_type,desc:row.description,date:row.preferred_date,private:row.is_confidential,requester_id:row.requester_id};
+ if(type==='lost')return {...common,type:row.post_type,item:row.item_name,location:row.location,date:row.event_date,desc:row.description,author_id:row.author_id};
+ if(type==='donations')return {...common,type:row.post_type,category:row.category,title:row.title,desc:row.description,author_id:row.author_id};
+ if(type==='resources')return {...common,title:row.title,type:row.material_type,grade:row.grade_level,subject:row.subject,track:row.track,desc:row.description,author_id:row.uploader_id};
+ return {...common,title:row.title,desc:row.body,author_id:row.author_id};
+}
+function roleLabel(role){return ({student:'Student',teacher:'Teacher',guidance:'Guidance',registrar:'Registrar',security:'Security',maintenance:'Maintenance',admin:'Admin'})[role]||role||'General Services'}
+function roleValue(label){return ({Student:'student',Teacher:'teacher',Guidance:'guidance',Registrar:'registrar',Security:'security',Maintenance:'maintenance','General Services':'general_services',Admin:'admin'})[label]||null}
+async function requireApproved(){const {data:{user}}=await sb.auth.getUser();if(!user||!me.id){notify('Please sign in first.');return null}return user}
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function notify(s){let t=document.getElementById('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600)}
 function toggleCode(){document.getElementById('codeField').classList.toggle('hidden',document.getElementById('role').value==='Student')}
@@ -343,42 +373,69 @@ async function loadAuthenticatedProfile(user,expectedRole){
  }
  if(profile.role!==expectedRole){notify('The selected account type does not match your approved account role. Select the correct account type and sign in again.');await sb.auth.signOut();return}
  const roleLabels={student:'Student',teacher:'Teacher',guidance:'Guidance',registrar:'Registrar',security:'Security',maintenance:'Maintenance',admin:'Admin'};
- me={name:profile.full_name,email:user.email,role:roleLabels[profile.role]||profile.role};
+ me={name:profile.full_name,email:user.email,role:roleLabels[profile.role]||profile.role,id:user.id};
  document.getElementById('staffCode').value='';
  start();notify('Signed in securely with Supabase.');
 }
 async function restoreSession(){const {data}=await sb.auth.getSession();if(data.session)await loadAuthenticatedProfile(data.session.user)}
-function start(){document.getElementById('login').classList.add('hidden');document.getElementById('portal').classList.remove('hidden');document.getElementById('who').textContent=me.name+' · '+me.role;document.getElementById('hello').textContent='Welcome, '+me.name+'!';document.getElementById('manageNav').classList.toggle('hidden',!staff());document.getElementById('postAnnouncement').classList.toggle('hidden',!['Teacher','Admin'].includes(me.role));renderAll()}
-async function logout(){await sb.auth.signOut();document.getElementById('portal').classList.add('hidden');document.getElementById('login').classList.remove('hidden')}
+function start(){document.getElementById('login').classList.add('hidden');document.getElementById('portal').classList.remove('hidden');document.getElementById('who').textContent=me.name+' · '+me.role;document.getElementById('hello').textContent='Welcome, '+me.name+'!';document.getElementById('manageNav').classList.toggle('hidden',!staff());document.getElementById('postAnnouncement').classList.toggle('hidden',!['Teacher','Admin'].includes(me.role));renderAll();loadRemoteData()}
+async function logout(){await sb.auth.signOut();me={name:'Student',email:'',role:'Student',id:null};db={reports:[],requests:[],lost:[],donations:[],resources:[],announcements:[]};document.getElementById('portal').classList.add('hidden');document.getElementById('login').classList.remove('hidden')}
 function staff(){return me.role!=='Student'}
 function page(id,btn){document.querySelectorAll('.page').forEach(x=>x.classList.remove('active'));document.getElementById(id).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.remove('on'));if(btn)btn.classList.add('on');renderAll()}
 function openForm(id){document.getElementById(id).classList.add('show')}function closeForms(){document.querySelectorAll('.modal').forEach(x=>x.classList.remove('show'))}
 function statusPill(s){let c=s==='Done'?'green':s==='In Progress'?'blue':'red';return '<span class="pill '+c+'">'+esc(s||'Pending')+'</span>'}
 async function readFiles(list){let a=[];for(let f of Array.from(list||[])){if(f.size>7*1024*1024){notify('Skipped '+f.name+': maximum 7 MB in this demo');continue}a.push({name:f.name,type:f.type,data:await new Promise(ok=>{let r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(f)})})}return a}
 function media(a){return a&&a.length?'<div class="postmedia">'+a.map(f=>f.type.startsWith('image/')?'<img src="'+f.data+'" alt="'+esc(f.name)+'">':f.type.startsWith('video/')?'<video controls src="'+f.data+'"></video>':'<a href="'+f.data+'" download="'+esc(f.name)+'">'+esc(f.name)+'</a>').join('')+'</div>':''}
-function social(type,x){let r=x.reactions||{},c=x.comments||[];return `<div class="actions"><button onclick="react('${type}','${x.id}')">♥ Like ${r.like||0}</button><button onclick="boost('${type}','${x.id}')">⬆ Boost ${x.boost||0}</button><button onclick="commentToggle('${x.id}')">💬 Comments ${c.length}</button></div><div class="comment" id="c-${x.id}" style="display:none">${c.map(v=>`<p><b>${esc(v.by)}:</b> ${esc(v.text)}</p>`).join('')}<input id="ci-${x.id}" placeholder="Write a comment"><button class="btn tiny" onclick="addComment('${type}','${x.id}')">Post</button></div>`}
+function social(type,x){return '<p class="muted">Comments and reactions will be available after the interactions backend is configured.</p>'}
 function react(t,id){let x=db[t].find(v=>v.id===id);x.reactions=x.reactions||{};x.reactions.like=(x.reactions.like||0)+1;save();renderAll()}
 function boost(t,id){let x=db[t].find(v=>v.id===id);x.boost=(x.boost||0)+1;save();renderAll();notify('Post boosted')}
 function commentToggle(id){let e=document.getElementById('c-'+id);if(e)e.style.display=e.style.display==='none'?'block':'none'}
 function addComment(t,id){let x=db[t].find(v=>v.id===id),i=document.getElementById('ci-'+id);if(!i.value.trim())return;x.comments=x.comments||[];x.comments.push({by:me.name,text:i.value.trim()});save();renderAll();let e=document.getElementById('c-'+id);if(e)e.style.display='block'}
 function officeForm(o){document.getElementById('ofOffice').value=o;document.getElementById('officeTitle').textContent=o+' Office Request';document.getElementById('ofPrivate').checked=['Guidance','Security','Registrar'].includes(o);openForm('officeForm')}
-async function submitReport(e){e.preventDefault();let c=rpCategory.value,files=await readFiles(rpFiles.files);db.reports.unshift({id:rid(),category:c,title:rpTitle.value,location:rpLocation.value,urgency:rpUrgency.value,desc:rpDesc.value,media:files,anonymous:rpAnon.checked,private:rpPrivate.checked,department:route(c),by:me.name,email:me.email,status:'Pending',date:new Date().toLocaleDateString(),comments:[],reactions:{},boost:0});save();e.target.reset();closeForms();renderAll();notify('Report sent')}
+async function submitReport(e){
+ e.preventDefault();if(document.getElementById('rpFiles').files.length){notify('File uploads are not connected yet. Submit without attachments for now.');return}const user=await requireApproved();if(!user)return;
+ const category=rpCategory.value,assigned=roleValue(route(category));
+ const payload={reporter_id:user.id,category,title:rpTitle.value.trim(),location:rpLocation.value.trim(),urgency:rpUrgency.value,description:rpDesc.value.trim(),is_anonymous:rpAnon.checked,is_confidential:rpPrivate.checked,assigned_role:assigned,status:'Pending'};
+ const {error}=await sb.from('campus_reports').insert(payload);if(error){notify('Report not saved: '+error.message);return}
+ e.target.reset();closeForms();await loadRemoteData();notify('Report saved to the school database');
+}
 function route(c){return c==='Security & Safety'?'Security':c==='Facilities'||c==='Electrical & Appliances'||c==='Water Concerns'||c==='Waste & Sanitation'||c==='School Equipment'?'Maintenance':'General Services'}
-async function submitOffice(e){e.preventDefault();let o=ofOffice.value,files=await readFiles(ofFiles.files);db.requests.unshift({id:rid(),office:o,type:ofType.value,desc:ofDesc.value,date:ofDate.value,media:files,private:ofPrivate.checked,by:me.name,email:me.email,status:'Submitted',comments:[]});save();e.target.reset();closeForms();renderAll();notify('Request routed to '+o)}
-async function submitLost(e){e.preventDefault();db.lost.unshift({id:rid(),type:lfType.value,item:lfItem.value,location:lfLocation.value,date:lfDate.value,desc:lfDesc.value,media:await readFiles(lfFiles.files),by:me.name,comments:[],reactions:{},boost:0});save();e.target.reset();closeForms();renderAll()}
-async function submitDonation(e){e.preventDefault();db.donations.unshift({id:rid(),type:dnType.value,category:dnCat.value,title:dnTitle.value,desc:dnDesc.value,media:await readFiles(dnFiles.files),by:me.name,status:'Pending',comments:[],reactions:{},boost:0});save();e.target.reset();closeForms();renderAll()}
-async function submitResource(e){e.preventDefault();db.resources.unshift({id:rid(),title:rsTitle.value,type:rsType.value,grade:rsGrade.value,subject:rsSubject.value,track:rsTrack.value,desc:rsDesc.value,media:await readFiles(rsFiles.files),by:me.name,comments:[],reactions:{},boost:0});save();e.target.reset();closeForms();renderAll()}
-async function submitAnnouncement(e){e.preventDefault();db.announcements.unshift({id:rid(),title:anTitle.value,desc:anDesc.value,media:await readFiles(anFiles.files),by:me.name,date:new Date().toLocaleDateString(),comments:[],reactions:{},boost:0});save();e.target.reset();closeForms();renderAll()}
+async function submitOffice(e){
+ e.preventDefault();if(document.getElementById('ofFiles').files.length){notify('File uploads are not connected yet. Submit without attachments for now.');return}const user=await requireApproved();if(!user)return;const office=roleValue(ofOffice.value);if(!office||office==='student'){notify('This office is not configured as a staff department.');return}
+ const {error}=await sb.from('office_requests').insert({requester_id:user.id,office,request_type:ofType.value.trim(),description:ofDesc.value.trim(),preferred_date:ofDate.value||null,is_confidential:ofPrivate.checked,status:'Submitted'});
+ if(error){notify('Request not saved: '+error.message);return}e.target.reset();closeForms();await loadRemoteData();notify('Request saved to the school database');
+}
+async function submitLost(e){
+ e.preventDefault();if(document.getElementById('lfFiles').files.length){notify('File uploads are not connected yet. Submit without attachments for now.');return}const user=await requireApproved();if(!user)return;
+ const {error}=await sb.from('lost_found_posts').insert({author_id:user.id,post_type:lfType.value,item_name:lfItem.value.trim(),location:lfLocation.value.trim(),event_date:lfDate.value||null,description:lfDesc.value.trim(),status:'Published'});
+ if(error){notify('Lost & Found post not saved: '+error.message);return}e.target.reset();closeForms();await loadRemoteData();notify('Lost & Found post published');
+}
+async function submitDonation(e){
+ e.preventDefault();if(document.getElementById('dnFiles').files.length){notify('File uploads are not connected yet. Submit without attachments for now.');return}const user=await requireApproved();if(!user)return;
+ const {error}=await sb.from('donation_posts').insert({author_id:user.id,post_type:dnType.value,category:dnCat.value,title:dnTitle.value.trim(),description:dnDesc.value.trim(),status:'Pending'});
+ if(error){notify('Donation post not saved: '+error.message);return}e.target.reset();closeForms();await loadRemoteData();notify('Donation post saved');
+}
+async function submitResource(e){
+ e.preventDefault();if(document.getElementById('rsFiles').files.length){notify('File uploads are not connected yet. Submit without attachments for now.');return}const user=await requireApproved();if(!user)return;
+ const {error}=await sb.from('learning_resources').insert({uploader_id:user.id,title:rsTitle.value.trim(),material_type:rsType.value,grade_level:rsGrade.value,subject:rsSubject.value.trim(),track:rsTrack.value,description:rsDesc.value.trim(),moderation_status:'pending'});
+ if(error){notify('Resource not saved: '+error.message);return}e.target.reset();closeForms();await loadRemoteData();notify('Resource submitted for moderation');
+}
+async function submitAnnouncement(e){
+ e.preventDefault();if(document.getElementById('anFiles').files.length){notify('File uploads are not connected yet. Submit without attachments for now.');return}const user=await requireApproved();if(!user)return;
+ if(!['Teacher','Admin'].includes(me.role)){notify('Only authorized teachers or admins can publish announcements.');return}
+ const {error}=await sb.from('announcements').insert({author_id:user.id,title:anTitle.value.trim(),body:anDesc.value.trim(),published:true});
+ if(error){notify('Announcement not saved: '+error.message);return}e.target.reset();closeForms();await loadRemoteData();notify('Announcement published');
+}
 function rid(){return 'OM-'+Math.random().toString(36).slice(2,8).toUpperCase()}
 function visibleReport(r){return !r.private||staff()&&(['Admin',r.department].includes(me.role))}
 function renderReports(){let q=(document.getElementById('reportQuery')?.value||'').toLowerCase(),cat=document.getElementById('reportCat')?.value||'';let a=db.reports.filter(visibleReport).filter(x=>(!cat||x.category===cat)&&(`${x.title} ${x.category} ${x.location}`.toLowerCase().includes(q)));reportList.innerHTML=a.length?a.map(x=>'<div class="card"><span class="pill">'+esc(x.category)+'</span> '+statusPill(x.status)+'<h3>'+esc(x.title)+'</h3><p class="muted">'+esc(x.location)+' · '+esc(x.date)+' · '+(x.anonymous?'Anonymous':'Reported by '+esc(x.by))+'</p><p>'+esc(x.desc)+'</p>'+media(x.media)+social('reports',x)+'</div>').join(''):'<div class="card muted">No reports to display.</div>'}
-function renderRequests(){let a=db.requests.filter(x=>x.email===me.email||me.role==='Admin'||x.office===me.role||me.role==='Security'&&x.office==='Security'||me.role==='Maintenance'&&x.office==='Maintenance');requestList.innerHTML=a.length?a.map(x=>'<div class="card"><span class="pill">'+esc(x.office)+'</span> '+statusPill(x.status)+'<h3>'+esc(x.type)+'</h3><p class="muted">'+esc(x.id)+' · '+esc(x.date||'No preferred date')+'</p><p>'+esc(x.desc)+'</p>'+media(x.media)+'</div>').join(''):'<div class="card muted">No requests yet.</div>'}
+function renderRequests(){let a=db.requests.filter(x=>x.requester_id===me.id||me.role==='Admin'||x.office===me.role);requestList.innerHTML=a.length?a.map(x=>'<div class="card"><span class="pill">'+esc(x.office)+'</span> '+statusPill(x.status)+'<h3>'+esc(x.type)+'</h3><p class="muted">'+esc(x.id)+' · '+esc(x.date||'No preferred date')+'</p><p>'+esc(x.desc)+'</p>'+media(x.media)+'</div>').join(''):'<div class="card muted">No requests yet.</div>'}
 function renderLost(){lostList.innerHTML=db.lost.map(x=>'<div class="card"><span class="pill">'+esc(x.type)+'</span><h3>'+esc(x.item)+'</h3><p class="muted">'+esc(x.location)+' · '+esc(x.date)+'</p><p>'+esc(x.desc)+'</p>'+media(x.media)+social('lost',x)+'</div>').join('')||'<div class="card muted">No posts yet.</div>'}
 function renderDonations(){donationList.innerHTML=db.donations.map(x=>'<div class="card"><span class="pill">'+esc(x.type)+'</span> '+statusPill(x.status)+'<h3>'+esc(x.title)+'</h3><p class="muted">'+esc(x.category)+' · '+esc(x.by)+'</p><p>'+esc(x.desc)+'</p>'+media(x.media)+social('donations',x)+'</div>').join('')||'<div class="card muted">No donation posts yet.</div>'}
 function renderResources(){let q=(resourceSearch.value||'').toLowerCase();let a=db.resources.filter(x=>(!selectedGrade||x.grade===selectedGrade)&&(!selectedSubject||x.subject===selectedSubject)&&(selectedMaterial==='All'||x.type===selectedMaterial)&&(`${x.title} ${x.subject} ${x.grade} ${x.desc}`.toLowerCase().includes(q)));resourceList.innerHTML=a.map(x=>'<div class="card"><span class="pill">'+esc(x.grade)+' · '+esc(x.subject)+'</span><h3>'+esc(x.title)+'</h3><p class="muted">'+esc(x.type)+' · '+esc(x.track)+'</p><p>'+esc(x.desc)+'</p>'+media(x.media)+social('resources',x)+'</div>').join('')||'<div class="card muted">No resources in this folder yet.</div>'}
 function renderAnnouncements(){announcementList.innerHTML=db.announcements.map(x=>'<div class="card"><h3>'+esc(x.title)+'</h3><p class="muted">'+esc(x.date)+' · '+esc(x.by)+'</p><p>'+esc(x.desc)+'</p>'+media(x.media)+social('announcements',x)+'</div>').join('')||'<div class="card muted">No announcements yet.</div>'}
 function renderStaff(){let r=db.reports.filter(x=>me.role==='Admin'||x.department===me.role).filter(x=>!x.private||me.role==='Admin'||x.department===me.role);staffReports.innerHTML=r.map(x=>`<div class="card"><h3>${esc(x.title)}</h3><p class="muted">${esc(x.category)} · ${esc(x.location)} · ${esc(x.by)}</p><p>${esc(x.desc)}</p>${media(x.media)}<label class="muted">Status </label><select onchange="setStatus('reports','${x.id}',this.value)"><option>Pending</option><option>Seen</option><option>In Progress</option><option>Done</option></select></div>`).join('')||'<div class="card muted">No reports assigned.</div>';let q=db.requests.filter(x=>me.role==='Admin'||x.office===me.role);staffRequests.innerHTML=q.map(x=>`<div class="card"><h3>${esc(x.office)} · ${esc(x.type)}</h3><p class="muted">${esc(x.by)} · ${esc(x.id)}</p><p>${esc(x.desc)}</p>${media(x.media)}<label class="muted">Status </label><select onchange="setStatus('requests','${x.id}',this.value)"><option>Submitted</option><option>Seen</option><option>In Progress</option><option>Done</option></select></div>`).join('')||'<div class="card muted">No requests assigned.</div>'}
-function setStatus(t,id,s){let x=db[t].find(v=>v.id===id);if(x)x.status=s;save();renderAll();notify('Status updated')}
+async function setStatus(t,id,s){const table=t==='reports'?'campus_reports':t==='requests'?'office_requests':null;if(!table)return;const {error}=await sb.from(table).update({status:s}).eq('id',id);if(error){notify('Status update failed: '+error.message);return}await loadRemoteData();notify('Status updated')}
 function renderPublic(){let r=db.reports.filter(x=>!x.private).slice(0,5);publicRecent.innerHTML=r.map(x=>'<p><b>'+esc(x.title)+'</b> · '+esc(x.category)+' · '+statusPill(x.status)+'</p>').join('')||'<p class="muted">No public reports submitted yet.</p>'}
 function renderStats(){countReports.textContent=db.reports.length;countRequests.textContent=db.requests.length;countLost.textContent=db.lost.length;countResources.textContent=db.resources.length}
 function renderHotlines(){let labels=['School Clinic','School Security / Guards','School Administration','School Rescue Team','Fire / Rescue','Police Assistance'],keys=['clinic','security','admin','rescue','fire','police'],vals={};try{vals=JSON.parse(localStorage.getItem('omnhs_hotlines')||'{}')}catch(e){};hotlineCards.innerHTML=labels.map((l,i)=>'<div class="card"><h3>'+l+'</h3>'+(vals[keys[i]]?'<a class="hotline" href="tel:'+vals[keys[i]].replace(/[^+0-9]/g,'')+'">'+esc(vals[keys[i]])+'</a>':'<span class="muted">Number to be added by school</span>')+'</div>').join('');['clinic','security','admin','rescue','fire','police'].forEach((k,i)=>{let e=document.getElementById(['hClinic','hSecurity','hAdmin','hRescue','hFire','hPolice'][i]);if(e&&document.activeElement!==e)e.value=vals[k]||''})}
@@ -438,6 +495,5 @@ function previewVideo(){
 }
 
 function renderAll(){renderStats();renderPublic();renderReports();renderRequests();renderLost();renderDonations();renderResources();renderAnnouncements();if(staff())renderStaff();renderHotlines();renderDevelopers();renderUsefulLinks()}
-load();
 restoreSession();
 </script></body></html>
